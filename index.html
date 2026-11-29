@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Pixel Runner</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1b2f; overflow: hidden; touch-action: none; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { background: #9ad8ff; image-rendering: pixelated; width: 100%; max-width: 720px; height: auto; border: 4px solid #000; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<canvas id="game" width="600" height="300"></canvas>
+<script>
+window.onload = function () {
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var W = canvas.width, H = canvas.height;
+  var GROUND = 250, GRAVITY = 0.75, JUMP = -13.5;
+
+  var hero, obs, speed, dist, best, over, frame, spawnTimer, newRecord, recordTimer, clouds, stars, started;
+  best = Number(localStorage.getItem('pixelRunnerBest') || 0);
+
+  // ---------- Sound (generated, no files) ----------
+  var audioCtx = null;
+  function getAudio() {
+    if (!audioCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    return audioCtx;
+  }
+  function beep(freq, dur, type, vol, slideTo) {
+    var a = getAudio(); if (!a) return;
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type || 'square';
+    o.frequency.setValueAtTime(freq, a.currentTime);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, a.currentTime + dur);
+    g.gain.setValueAtTime(vol || 0.08, a.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
+    o.connect(g); g.connect(a.destination);
+    o.start(); o.stop(a.currentTime + dur);
+  }
+  function sndJump() { beep(380, 0.15, 'square', 0.06, 760); }
+  function sndOver() { beep(300, 0.5, 'sawtooth', 0.09, 60); }
+  function sndRecord() {
+    beep(660, 0.12, 'square', 0.07);
+    setTimeout(function () { beep(880, 0.12, 'square', 0.07); }, 120);
+    setTimeout(function () { beep(1320, 0.25, 'square', 0.07); }, 240);
+  }
+
+  // ---------- Setup ----------
+  function reset() {
+    hero = { x: 70, y: GROUND - 52, w: 26, h: 52, vy: 0, onGround: true };
+    obs = []; speed = 5.5; dist = 0; over = false; frame = 0;
+    spawnTimer = 70; newRecord = false; recordTimer = 0;
+    clouds = [];
+    for (var i = 0; i < 4; i++) clouds.push({ x: Math.random() * W, y: 20 + Math.random() * 90, s: 0.3 + Math.random() * 0.4 });
+    stars = [];
+    for (var j = 0; j < 30; j++) stars.push({ x: Math.random() * W, y: Math.random() * 150 });
+  }
+
+  function jump() {
+    getAudio();
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    if (!started) { started = true; return; }
+    if (over) { reset(); return; }
+    if (hero.onGround) { hero.vy = JUMP; hero.onGround = false; sndJump(); }
+  }
+  document.addEventListener('pointerdown', function (e) { e.preventDefault(); jump(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+  });
+
+  function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+
+  // ---------- Hero (pixel version of the player) ----------
+  function drawHero() {
+    var x = hero.x, y = hero.y;
+    var air = !hero.onGround;
+    var step = Math.floor(frame / 5) % 2;
+    // hair
+    px(x + 4, y, 18, 7, '#1a1208');
+    px(x + 2, y + 3, 4, 5, '#1a1208');
+    // face
+    px(x + 5, y + 7, 16, 11, '#e0ac82');
+    // sunglasses
+    px(x + 5, y + 9, 7, 4, '#000');
+    px(x + 14, y + 9, 7, 4, '#000');
+    px(x + 12, y + 10, 2, 1, '#000');
+    // beard
+    px(x + 6, y + 15, 14, 4, '#3a2a1c');
+    // smile
+    px(x + 10, y + 14, 6, 1, '#fff');
+    // shirt
+    px(x + 4, y + 19, 18, 16, '#8b1a2b');
+    px(x + 4, y + 19, 18, 2, '#a52238');
+    // arms
+    if (air) {
+      px(x - 8, y + 16, 12, 4, '#e0ac82');
+      px(x + 22, y + 16, 12, 4, '#e0ac82');
+      px(x - 10, y + 14, 3, 3, '#e0ac82');
+      px(x + 31, y + 14, 3, 3, '#e0ac82');
+    } else {
+      var sw = step ? 3 : -3;
+      px(x + 1, y + 21, 4, 12, '#e0ac82');
+      px(x + 21, y + 21, 4, 12, '#e0ac82');
+      px(x + 1, y + 30, 4, 3, '#111');
+      px(x - 1 + sw, y + 25, 3, 3, '#e0ac82');
+    }
+    // pants
+    px(x + 5, y + 35, 16, 11, '#111');
+    // legs / shoes
+    if (air) {
+      px(x + 4, y + 46, 7, 6, '#111'); px(x + 4, y + 49, 8, 3, '#555');
+      px(x + 15, y + 46, 7, 6, '#111'); px(x + 15, y + 49, 8, 3, '#555');
+    } else if (step) {
+      px(x + 4, y + 46, 7, 6, '#111'); px(x + 3, y + 49, 9, 3, '#555');
+      px(x + 15, y + 46, 7, 3, '#111'); px(x + 15, y + 48, 8, 2, '#555');
+    } else {
+      px(x + 4, y + 46, 7, 3, '#111'); px(x + 4, y + 48, 8, 2, '#555');
+      px(x + 15, y + 46, 7, 6, '#111'); px(x + 14, y + 49, 9, 3, '#555');
+    }
+  }
+
+  // ---------- Animals ----------
+  function drawDog(o) {
+    var x = o.x, y = o.y, s = Math.floor(frame / 6) % 2;
+    px(x, y + 12, 36, 16, '#8b5a2b');
+    px(x + 30, y + 2, 14, 14, '#8b5a2b');
+    px(x + 40, y + 8, 8, 6, '#5c3a1a');
+    px(x + 28, y + 2, 4, 10, '#5c3a1a');
+    px(x + 38, y + 5, 3, 3, '#000');
+    px(x - 5, y + 9 + s * 2, 7, 4, '#8b5a2b');
+    px(x + 4, y + 28, 5, s ? 4 : 2, '#5c3a1a');
+    px(x + 26, y + 28, 5, s ? 2 : 4, '#5c3a1a');
+  }
+  function drawCat(o) {
+    var x = o.x, y = o.y, s = Math.floor(frame / 6) % 2;
+    px(x + 2, y + 10, 26, 14, '#f5a623');
+    px(x + 20, y + 2, 12, 12, '#f5a623');
+    px(x + 20, y - 3, 4, 6, '#f5a623');
+    px(x + 28, y - 3, 4, 6, '#f5a623');
+    px(x + 26, y + 6, 3, 3, '#000');
+    px(x - 6, y + 4, 4, 12, '#f5a623');
+    px(x - 6, y + 2, 8, 3, '#f5a623');
+    px(x + 4, y + 24, 5, s ? 4 : 2, '#c77d0a');
+    px(x + 20, y + 24, 5, s ? 2 : 4, '#c77d0a');
+  }
+  function drawRabbit(o) {
+    var x = o.x, y = o.y, s = Math.floor(frame / 8) % 2;
+    px(x, y + 14, 26, 14, '#eee');
+    px(x + 18, y + 6, 12, 12, '#eee');
+    px(x + 20, y - 8, 4, 16, '#eee');
+    px(x + 26, y - 8, 4, 16, '#eee');
+    px(x + 21, y - 4, 2, 8, '#f9a8c0');
+    px(x + 27, y + 10, 3, 3, '#000');
+    px(x - 4, y + 18, 6, 6, '#fff');
+    px(x + 2, y + 28, 8, s ? 3 : 1, '#ccc');
+    px(x + 18, y + 28, 6, s ? 1 : 3, '#ccc');
+  }
+  function drawPenguin(o) {
+    var x = o.x, y = o.y, s = Math.floor(frame / 8) % 2;
+    px(x + 2, y, 20, 34, '#111');
+    px(x + 6, y + 12, 12, 20, '#fff');
+    px(x + 14, y + 6, 5, 3, '#fff');
+    px(x + 16, y + 7, 2, 2, '#000');
+    px(x + 18, y + 10, 8, 3, '#f5a623');
+    px(x - 3, y + 14 + s * 2, 5, 12, '#111');
+    px(x + 22, y + 14 + (1 - s) * 2, 5, 12, '#111');
+    px(x + 4, y + 34, 8, 4, '#f5a623');
+    px(x + 14, y + 34, 8, 4, '#f5a623');
+  }
+  var types = [
+    { draw: drawDog, w: 44, h: 32 },
+    { draw: drawCat, w: 34, h: 28 },
+    { draw: drawRabbit, w: 32, h: 32 },
+    { draw: drawPenguin, w: 24, h: 38 }
+  ];
+
+  // ---------- Game loop ----------
+  function isNight() { return Math.floor(dist / 400) % 2 === 1; }
+
+  function update() {
+    frame++;
+    hero.vy += GRAVITY;
+    hero.y += hero.vy;
+    if (hero.y >= GROUND - hero.h) { hero.y = GROUND - hero.h; hero.vy = 0; hero.onGround = true; }
+
+    spawnTimer--;
+    if (spawnTimer <= 0) {
+      var t = types[Math.floor(Math.random() * types.length)];
+      obs.push({ x: W + 20, y: GROUND - t.h, w: t.w, h: t.h, draw: t.draw });
+      if (Math.random() < 0.2) {
+        var t2 = types[Math.floor(Math.random() * types.length)];
+        obs.push({ x: W + 20 + t.w + 14, y: GROUND - t2.h, w: t2.w, h: t2.h, draw: t2.draw });
+      }
+      spawnTimer = Math.max(40, 75 + Math.random() * 55 - speed * 4);
+    }
+    for (var i = 0; i < obs.length; i++) obs[i].x -= speed;
+    obs = obs.filter(function (o) { return o.x > -80; });
+
+    for (var j = 0; j < obs.length; j++) {
+      var o = obs[j];
+      var hit = hero.x + 5 < o.x + o.w - 4 && hero.x + hero.w - 1 > o.x + 4 &&
+                hero.y + 4 < o.y + o.h && hero.y + hero.h > o.y + 4;
+      if (hit) {
+        over = true; sndOver();
+        if (Math.floor(dist) > best) { best = Math.floor(dist); localStorage.setItem('pixelRunnerBest', best); }
+      }
+    }
+
+    dist += speed * 0.05;
+    speed += 0.0025;
+
+    if (!newRecord && best > 0 && Math.floor(dist) > best) {
+      newRecord = true; recordTimer = 150; sndRecord();
+    }
+    if (recordTimer > 0) recordTimer--;
+
+    for (var c = 0; c < clouds.length; c++) {
+      clouds[c].x -= clouds[c].s;
+      if (clouds[c].x < -60) { clouds[c].x = W + 20; clouds[c].y = 20 + Math.random() * 90; }
+    }
+  }
+
+  function drawCloud(c) {
+    var col = isNight() ? '#3a3f6b' : '#ffffff';
+    px(c.x, c.y, 40, 10, col); px(c.x + 8, c.y - 8, 24, 10, col);
+  }
+
+  function draw() {
+    var night = isNight();
+    px(0, 0, W, H, night ? '#14143a' : '#9ad8ff');
+    if (night) {
+      for (var s = 0; s < stars.length; s++) px(stars[s].x, stars[s].y, 2, 2, '#fff');
+      px(520, 30, 26, 26, '#f4f1c9'); px(530, 30, 16, 26, '#14143a');
+    } else {
+      px(520, 30, 28, 28, '#ffe14d');
+    }
+    clouds.forEach(drawCloud);
+    // far hills
+    px(0, GROUND - 22, W, 22, night ? '#1d2a2a' : '#7cc46a');
+    // ground
+    px(0, GROUND, W, H - GROUND, night ? '#2b3b2b' : '#6bbf59');
+    px(0, GROUND, W, 4, night ? '#1f2d1f' : '#4a9a3c');
+    for (var g = 0; g < W; g += 40) px(((g - frame * speed) % W + W) % W, GROUND + 16, 14, 3, night ? '#1f2d1f' : '#57a848');
+
+    drawHero();
+    obs.forEach(function (o) { o.draw(o); });
+
+    var tc = night ? '#fff' : '#000';
+    ctx.fillStyle = tc; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'left';
+    ctx.fillText('Distance: ' + Math.floor(dist) + ' m', 10, 22);
+    ctx.fillText('Best: ' + best + ' m', 10, 42);
+
+    if (recordTimer > 0 && !over) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = (Math.floor(frame / 8) % 2) ? '#ffd700' : '#ff5a5a';
+      ctx.font = 'bold 28px monospace';
+      ctx.fillText('NEW RECORD!', W / 2, 90);
+    }
+
+    if (!started) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+      ctx.font = 'bold 34px monospace'; ctx.fillText('PIXEL RUNNER', W / 2, 120);
+      ctx.font = '18px monospace'; ctx.fillText('Tap to jump over the animals', W / 2, 160);
+      ctx.fillText('Tap to start', W / 2, 190);
+    }
+    if (over) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+      ctx.font = 'bold 38px monospace'; ctx.fillText('GAME OVER', W / 2, 115);
+      ctx.font = '20px monospace';
+      ctx.fillText('Distance: ' + Math.floor(dist) + ' m', W / 2, 150);
+      ctx.fillText('Best: ' + best + ' m', W / 2, 176);
+      if (newRecord) { ctx.fillStyle = '#ffd700'; ctx.fillText('New record!', W / 2, 205); ctx.fillStyle = '#fff'; }
+      ctx.font = '16px monospace'; ctx.fillText('Tap to play again', W / 2, 235);
+    }
+  }
+
+  function loop() {
+    if (started && !over) update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  started = false;
+  reset();
+  loop();
+};
+</script>
+</body>
+</html>
